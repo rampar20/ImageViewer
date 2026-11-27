@@ -1,0 +1,45 @@
+[package]
+name = "imageviewer"
+version = "0.1.0"
+description = "ImageViewer: a fast, simple picture viewer with editing, markup and slideshow"
+edition = "2024"
+
+[dependencies]
+chrono = "0.4.45"
+eframe = { version = "0.37.0", features = ["persistence"] }
+egui = "0.37.0"
+image = "0.25.10"
+imagepipe = "0.5.1"
+jxl-oxide = { version = "0.12.6", features = ["image"] }
+kamadak-exif = "0.6.2"
+psd = "0.3.5"
+raw-window-handle = "0.6"
+resvg = "0.50.0"
+rfd = "0.18.0"
+serde = { version = "1.0.229", features = ["derive"] }
+
+# Image decoders are slow without optimisation; optimise dependencies even in debug builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+
+# Linux .deb package (built by packaging/build-linux.sh with cargo-deb).
+[package.metadata.deb]
+name = "imageviewer"
+maintainer = "ImageViewer"
+copyright = "2026, ImageViewer"
+extended-description = "View, crop, rotate and mark up pictures. Single, filmstrip and grid views, slideshow, image details with EXIF, and non-destructive saving."
+section = "graphics"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["target/release/imageviewer", "usr/bin/", "755"],
+    ["packaging/linux/imageviewer.desktop", "usr/share/applications/", "644"],
+    ["packaging/linux/imageviewer.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+]

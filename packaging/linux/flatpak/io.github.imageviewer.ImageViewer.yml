@@ -1,0 +1,36 @@
+# Flatpak manifest. It packages the release binary built by build-linux.sh
+# (target/release/imageviewer), so build that first — the script does it for you.
+app-id: io.github.imageviewer.ImageViewer
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: imageviewer
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Pictures can live anywhere; saving copies needs write access next to them.
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  # "Edit in" starts photo editors installed on the host system.
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: imageviewer
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 imageviewer /app/bin/imageviewer
+      - sed -i 's/^Icon=.*/Icon=io.github.imageviewer.ImageViewer/' imageviewer.desktop
+      - install -Dm644 imageviewer.desktop /app/share/applications/io.github.imageviewer.ImageViewer.desktop
+      - install -Dm644 imageviewer.png /app/share/icons/hicolor/256x256/apps/io.github.imageviewer.ImageViewer.png
+      - install -Dm644 io.github.imageviewer.ImageViewer.metainfo.xml /app/share/metainfo/io.github.imageviewer.ImageViewer.metainfo.xml
+    sources:
+      - type: file
+        path: ../../../target/release/imageviewer
+      - type: file
+        path: ../imageviewer.desktop
+      - type: file
+        path: ../imageviewer.png
+      - type: file
+        path: io.github.imageviewer.ImageViewer.metainfo.xml

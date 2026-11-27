@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ImageViewer
+GenericName=Image Viewer
+Comment=View, crop, rotate and mark up pictures
+Exec=imageviewer %F
+Icon=imageviewer
+Terminal=false
+Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
+Keywords=photo;picture;image;viewer;slideshow;crop;markup;
+StartupWMClass=imageviewer
+MimeType=image/png;image/apng;image/jpeg;image/gif;image/webp;image/bmp;image/x-bmp;image/x-ms-bmp;image/vnd.microsoft.icon;image/x-icon;image/tiff;image/x-tga;image/x-targa;image/vnd-ms.dds;image/x-dds;image/vnd.radiance;image/x-exr;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-portable-anymap;image/qoi;image/svg+xml;image/svg+xml-compressed;image/vnd.adobe.photoshop;image/jxl;image/heic;image/heif;image/avif;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-crw;image/x-nikon-nef;image/x-nikon-nrw;image/x-sony-arw;image/x-sony-srf;image/x-sony-sr2;image/x-olympus-orf;image/x-panasonic-rw2;image/x-fuji-raf;image/x-pentax-pef;image/x-samsung-srw;image/x-kodak-kdc;image/x-kodak-dcr;image/x-minolta-mrw;

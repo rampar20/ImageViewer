@@ -1,0 +1,7 @@
+# Build output (very large; rebuilt by `cargo build`)
+/target/
+# Installers made by packaging/build-*.{ps1,sh}
+/dist/
+/packaging/.tools/
+# Screenshots from test runs
+/shots/

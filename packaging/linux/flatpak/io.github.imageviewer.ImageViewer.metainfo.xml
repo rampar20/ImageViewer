@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.imageviewer.ImageViewer</id>
+  <name>ImageViewer</name>
+  <summary>View, crop, rotate and mark up pictures</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <description>
+    <p>A fast, simple picture viewer with single, filmstrip and grid views, a slideshow,
+    non-destructive editing (crop, rotate, flip, markup) and image details including EXIF.</p>
+  </description>
+  <launchable type="desktop-id">io.github.imageviewer.ImageViewer.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-27"/>
+  </releases>
+</component>
