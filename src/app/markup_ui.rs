@@ -312,16 +312,41 @@ impl ImageViewer {
     }
 
     fn color_popup(&mut self, ui: &mut Ui) {
-        ui.set_min_width(230.0);
-        ui.label(egui::RichText::new("Pick any colour").strong());
+        // Make the SV square and hue bar fill the menu; egui sizes them from slider_width.
+        const PICKER_W: f32 = 220.0;
+        ui.set_min_width(PICKER_W + 16.0);
+        ui.spacing_mut().slider_width = PICKER_W;
+        ui.spacing_mut().interact_size.y = 28.0;
+
+        ui.label(egui::RichText::new("Pick any colour").strong().color(theme::TEXT));
+
+        // Large swatch so the chosen colour is obvious on the dark panel.
+        let swatch = Rect::from_min_size(ui.cursor().min, vec2(PICKER_W, 44.0));
+        ui.allocate_rect(swatch, Sense::hover());
+        ui.painter().rect_filled(swatch, 8.0, self.mprefs.color);
+        ui.painter().rect_stroke(swatch, 8.0, Stroke::new(1.0, Color32::from_white_alpha(120)), StrokeKind::Inside);
+        ui.painter().text(
+            swatch.center(),
+            egui::Align2::CENTER_CENTER,
+            &self.mprefs.hex,
+            egui::FontId::proportional(14.0),
+            if self.mprefs.color.r() as u16 + self.mprefs.color.g() as u16 + self.mprefs.color.b() as u16 > 380 {
+                Color32::from_black_alpha(200)
+            } else {
+                Color32::WHITE
+            },
+        );
+
+        ui.add_space(6.0);
         let mut c = self.mprefs.color;
         if egui::widgets::color_picker::color_picker_color32(ui, &mut c, egui::widgets::color_picker::Alpha::Opaque) {
             self.set_markup_color(c);
         }
-        ui.add_space(4.0);
+
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Hex");
-            let r = ui.add(egui::TextEdit::singleline(&mut self.mprefs.hex).desired_width(90.0).hint_text("#22C55E"));
+            ui.label(egui::RichText::new("Hex").color(theme::TEXT_DIM));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.mprefs.hex).desired_width(110.0).hint_text("#22C55E"));
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if ui.button("Use").clicked() || enter {
                 match markup::parse_hex(&self.mprefs.hex) {

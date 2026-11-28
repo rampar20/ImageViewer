@@ -1,6 +1,6 @@
 [package]
 name = "imageviewer"
-version = "0.1.2"
+version = "0.1.3"
 description = "ImageViewer: a fast, simple picture viewer with editing, markup and slideshow"
 edition = "2024"
 
