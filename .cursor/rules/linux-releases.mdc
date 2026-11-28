@@ -1,0 +1,15 @@
+---
+description: Automatically build Linux packages and publish GitHub releases when asked
+alwaysApply: true
+---
+
+# Linux releases
+
+When the user asks to build Linux installers, publish a release, or push release files to GitHub:
+
+1. **Do it end-to-end without waiting for confirmation** after each step (bump if needed, commit if there are release-related changes, build packages, push, create/upload the GitHub release).
+2. **Packages**: run `bash packaging/build-linux.sh` (or deb + appimage) and also ship `ImageViewer-$VERSION-linux-x86_64.tar.gz` matching prior releases. Skip Flatpak unless the Freedesktop 24.08 runtime is installed.
+3. **Version**: if publishing a new release after code changes, bump `Cargo.toml` / `Cargo.lock` (and metainfo releases) appropriately; tag as `v$VERSION-alpha` to match existing tags unless the user names another scheme.
+4. **GitHub**: use `gh` (`release create` / `release upload`). If auth expired, start `gh auth login --web`, show the device code once, then continue as soon as login succeeds — do not stop the rest of the local build/commit work while waiting.
+5. **Release notes**: cover Linux assets (and Windows if those assets are included); mention the user-facing changes in the release.
+6. **Do not** ask “should I push?” or “create the release?” when the user already asked for a release; only stop for secrets, destructive git ops, or missing auth the user must complete in the browser.

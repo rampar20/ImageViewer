@@ -178,6 +178,9 @@ impl ImageViewer {
         let Some(tool) = self.markup.as_ref().map(|m| m.tool) else {
             return Rect::NOTHING;
         };
+        // While a shape is being drawn, ignore bar clicks: on Linux/Wayland the mouse-up
+        // often lands on the overlay pill and would change tools / clear selection.
+        let dragging = self.markup.as_ref().is_some_and(|m| m.drag.is_some());
         let selected_text = self.selected_mark().filter(|m| matches!(m.shape, Shape::Text { .. })).is_some();
         let has_marks = self.shown.as_ref().is_some_and(|s| !s.marks.is_empty());
         let bar_h = 46.0;
@@ -198,16 +201,16 @@ impl ImageViewer {
                     .show(ui, |ui| {
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            self.markup_tools(ui, tool, selected_text, has_marks);
+                            self.markup_tools(ui, tool, selected_text, has_marks, dragging);
                         });
                     });
             });
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                if pill_button(ui, Icon::Check, "Done", false, true).on_hover_text("Close the markup bar (markups stay until you save or discard)").clicked() {
+                if pill_button(ui, Icon::Check, "Done", false, true).on_hover_text("Close the markup bar (markups stay until you save or discard)").clicked() && !dragging {
                     actions.push(Action::ExitMarkup);
                 }
                 let can_undo = self.shown.as_ref().is_some_and(|s| !s.undo.is_empty());
-                if icon_button_sized(ui, Icon::Undo, "Undo the last markup (Ctrl+Z)", can_undo, false, BAR_ICON).clicked() {
+                if icon_button_sized(ui, Icon::Undo, "Undo the last markup (Ctrl+Z)", can_undo, false, BAR_ICON).clicked() && !dragging {
                     actions.push(Action::Undo);
                 }
             });
@@ -215,7 +218,7 @@ impl ImageViewer {
         bar
     }
 
-    fn markup_tools(&mut self, ui: &mut Ui, tool: Tool, selected_text: bool, has_marks: bool) {
+    fn markup_tools(&mut self, ui: &mut Ui, tool: Tool, selected_text: bool, has_marks: bool, dragging: bool) {
         for (t, icon) in TOOLS {
             let tip = match t {
                 Tool::Select => "Select: click a markup to move, resize or rotate it",
@@ -228,7 +231,7 @@ impl ImageViewer {
                 Tool::Ellipse => "Circle (hold Shift for a perfect circle)",
                 Tool::Eraser => "Eraser: click or drag over markups to remove them",
             };
-            if icon_button_sized(ui, icon, tip, true, tool == t, BAR_ICON).clicked() {
+            if icon_button_sized(ui, icon, tip, true, tool == t, BAR_ICON).clicked() && !dragging {
                 self.set_tool(t);
             }
         }
@@ -280,7 +283,7 @@ impl ImageViewer {
             if current {
                 p.circle_stroke(rect.center(), 11.0, Stroke::new(2.0, Color32::WHITE));
             }
-            if resp.on_hover_text(name).clicked() {
+            if resp.on_hover_text(name).clicked() && !dragging {
                 self.set_markup_color(c);
             }
         }
@@ -296,13 +299,13 @@ impl ImageViewer {
         let (cr, _) = ui.allocate_exact_size(vec2(24.0, 30.0), Sense::hover());
         ui.painter().rect_filled(Rect::from_center_size(cr.center(), vec2(18.0, 18.0)), 5.0, self.mprefs.color);
         ui.painter().rect_stroke(Rect::from_center_size(cr.center(), vec2(18.0, 18.0)), 5.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
-        if icon_button_sized(ui, Icon::Reset, "Reset colour to green (for new markups; existing ones keep their colour)", self.mprefs.color != MARKUP_GREEN, false, BAR_ICON).clicked() {
+        if icon_button_sized(ui, Icon::Reset, "Reset colour to green (for new markups; existing ones keep their colour)", self.mprefs.color != MARKUP_GREEN, false, BAR_ICON).clicked() && !dragging {
             self.mprefs.color = MARKUP_GREEN;
             self.mprefs.hex = markup::hex(MARKUP_GREEN);
         }
         if tool == Tool::Eraser {
             separator(ui);
-            if ui.add_enabled_ui(has_marks, |ui| pill_button(ui, Icon::Trash, "Erase all", false, false)).inner.on_hover_text("Remove every markup (Undo brings them back)").clicked() {
+            if ui.add_enabled_ui(has_marks, |ui| pill_button(ui, Icon::Trash, "Erase all", false, false)).inner.on_hover_text("Remove every markup (Undo brings them back)").clicked() && !dragging {
                 self.erase_all();
             }
         }
@@ -650,7 +653,14 @@ impl ImageViewer {
         }
 
         // ---- drag end
-        if resp.drag_stopped() {
+        // On Linux/Wayland the viewer often gets both drag_stopped and clicked on the
+        // same release (no mouse grab). Finish the drag first, remember a newly placed
+        // shape, and only then handle clicks — then re-apply selection so a same-frame
+        // click can't clear the handles.
+        let primary_released = ui.input(|i| i.pointer.primary_released());
+        let drag_ended = resp.drag_stopped() || (primary_released && m.drag.is_some());
+        let mut select_after_create: Option<usize> = None;
+        if drag_ended {
             if let Some(drag) = m.drag.take() {
                 match drag {
                     MarkDrag::Create { idx, .. } => {
@@ -662,7 +672,7 @@ impl ImageViewer {
                         if tiny {
                             marks.remove(idx);
                         } else {
-                            m.selected = Some(idx);
+                            select_after_create = Some(idx);
                         }
                     }
                     MarkDrag::Handle { idx, .. } => {
@@ -687,9 +697,9 @@ impl ImageViewer {
             }
         }
 
-        // ---- plain clicks
+        // ---- plain clicks (skip the release that just ended a drag)
         let mut commit = false;
-        if resp.clicked() {
+        if resp.clicked() && !drag_ended {
             if let Some(p) = resp.interact_pointer_pos().filter(|p| !bar.contains(*p)) {
                 let ip = to_img(p);
                 if m.editing.is_some() {
@@ -739,6 +749,11 @@ impl ImageViewer {
                         }
                     }
                 }
+            }
+        }
+        if let Some(idx) = select_after_create {
+            if idx < marks.len() {
+                m.selected = Some(idx);
             }
         }
         // Double-click a text markup to type into it again.
