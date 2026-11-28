@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 
 use egui::{Align, Color32, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
-use super::draw::{icon_button, pill_button, separator};
+use super::draw::{icon_button_sized, pill_button, separator};
 use super::{Action, ImageViewer, MARKUP_GREEN, MarkDrag, PALETTE, UndoEntry};
 use crate::icons::{self, Icon};
 use crate::markup::{self, BoxT, Handle, Mark, Shape, Tool};
@@ -14,6 +14,27 @@ use crate::theme;
 /// Distance (screen points) between a box's top edge and its rotate handle.
 const ROT_OFFSET: f32 = 30.0;
 const HANDLE_R: f32 = 6.5;
+const BAR_ICON: f32 = 30.0;
+
+/// Width of the tools on the left of the markup pill, so the pill can hug them.
+fn markup_tools_width(tool: Tool, selected_text: bool) -> f32 {
+    let gap = 2.0;
+    let mut w = 9.0 * BAR_ICON + 8.0 * gap;
+    w += 9.0 + gap;
+    if tool != Tool::Text && tool != Tool::Select {
+        w += 32.0 + gap + 72.0 + gap + 24.0 + gap;
+    }
+    if tool == Tool::Text || selected_text {
+        w += 120.0 + gap + 78.0 + gap;
+    }
+    w += 9.0 + gap;
+    w += 9.0 * 20.0 + 8.0 * gap;
+    w += 30.0 + gap + 24.0 + gap + BAR_ICON + gap;
+    if tool == Tool::Eraser {
+        w += 9.0 + gap + 108.0 + gap;
+    }
+    w
+}
 
 const TOOLS: [(Tool, Icon); 9] = [
     (Tool::Select, Icon::Select),
@@ -150,125 +171,141 @@ impl ImageViewer {
     }
 
     // ------------------------------------------------------------------
-    // The bar
+    // The bar (a rounded pill at the bottom, the same shape as the crop bar)
     // ------------------------------------------------------------------
 
-    pub(super) fn markup_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let Some(tool) = self.markup.as_ref().map(|m| m.tool) else { return };
+    pub(super) fn markup_bar(&mut self, ui: &mut Ui, area: Rect, actions: &mut Vec<Action>) -> Rect {
+        let Some(tool) = self.markup.as_ref().map(|m| m.tool) else {
+            return Rect::NOTHING;
+        };
         let selected_text = self.selected_mark().filter(|m| matches!(m.shape, Shape::Text { .. })).is_some();
         let has_marks = self.shown.as_ref().is_some_and(|s| !s.marks.is_empty());
-        let frame = egui::Frame::new().fill(Color32::from_rgb(0x20, 0x24, 0x2c)).inner_margin(egui::Margin::symmetric(12, 0));
-        egui::Panel::top("markup").frame(frame).exact_size(50.0).show(ui, |ui| {
+        let bar_h = 46.0;
+        let right_w = 122.0;
+        let left_w = markup_tools_width(tool, selected_text);
+        let bar_w = (left_w + right_w + 28.0).min(area.width() - 20.0).max(280.0);
+        let bar = Rect::from_center_size(pos2(area.center().x, area.bottom() - 34.0), vec2(bar_w, bar_h));
+        ui.painter().rect_filled(bar, bar_h / 2.0, theme::PANEL);
+        ui.painter().rect_stroke(bar, bar_h / 2.0, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(14.0, 6.0))).layout(egui::Layout::left_to_right(Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
             let full = ui.max_rect();
-            ui.painter().hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0, theme::BORDER));
-            ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                for (t, icon) in TOOLS {
-                    let tip = match t {
-                        Tool::Select => "Select: click a markup to move, resize or rotate it",
-                        Tool::Pen => "Pen: draw freehand",
-                        Tool::Highlighter => "Highlighter: see-through marker",
-                        Tool::Text => "Text: click where the text should go",
-                        Tool::Line => "Line (hold Shift to snap)",
-                        Tool::Arrow => "Arrow (hold Shift to snap)",
-                        Tool::Box => "Box (hold Shift for a square)",
-                        Tool::Ellipse => "Circle (hold Shift for a perfect circle)",
-                        Tool::Eraser => "Eraser: click or drag over markups to remove them",
-                    };
-                    if icon_button(ui, icon, tip, true, tool == t).clicked() {
-                        self.set_tool(t);
-                    }
-                }
-                separator(ui);
-
-                // Size of the pen / line / eraser.
-                if tool != Tool::Text && tool != Tool::Select {
-                    ui.label(egui::RichText::new("Size").size(12.5).color(theme::TEXT_DIM));
-                    let mut v = self.tool_size(tool);
-                    ui.spacing_mut().slider_width = 90.0;
-                    let r = ui.add(egui::Slider::new(&mut v, size_range(tool)).show_value(false));
-                    let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                    let dot = (v * 0.5).clamp(1.0, 12.0);
-                    let col = if tool == Tool::Eraser { theme::TEXT_DIM } else { self.mprefs.color };
-                    ui.painter().circle_filled(rect.center(), dot, col);
-                    if r.changed() {
-                        match tool {
-                            Tool::Pen => self.mprefs.pen_size = v,
-                            Tool::Highlighter => self.mprefs.highlighter_size = v,
-                            Tool::Eraser => self.mprefs.eraser_size = v,
-                            _ => self.mprefs.shape_size = v,
-                        }
-                        self.resize_selected_stroke(v);
-                    }
-                }
-                // Font and font size for text.
-                if tool == Tool::Text || selected_text {
-                    let mut font = if self.mprefs.font.is_empty() { markup::default_font() } else { self.mprefs.font.clone() };
-                    egui::ComboBox::from_id_salt("font").selected_text(egui::RichText::new(&font).size(12.5)).width(130.0).show_ui(ui, |ui| {
-                        for f in markup::font_choices() {
-                            ui.selectable_value(&mut font, f.clone(), f.as_str());
-                        }
+            let left = Rect::from_min_max(full.min, pos2((full.right() - right_w).max(full.left()), full.bottom()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(Align::Center)), |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("markup_tools")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            self.markup_tools(ui, tool, selected_text, has_marks);
+                        });
                     });
-                    let mut fs = self.mprefs.font_size;
-                    let r = ui.add(egui::DragValue::new(&mut fs).range(8.0..=240.0).speed(0.5).suffix(" pt")).on_hover_text("Font size");
-                    if font != self.mprefs.font || r.changed() {
-                        self.mprefs.font = font.clone();
-                        self.mprefs.font_size = fs;
-                        self.restyle_selected_text(&font, fs);
-                    }
+            });
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                if pill_button(ui, Icon::Check, "Done", false, true).on_hover_text("Close the markup bar (markups stay until you save or discard)").clicked() {
+                    actions.push(Action::ExitMarkup);
                 }
-                separator(ui);
-
-                // Nine quick colours, the colour wheel, and reset.
-                for (c, name) in PALETTE {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 30.0), Sense::click());
-                    let current = self.mprefs.color == c;
-                    let p = ui.painter();
-                    let r = if resp.hovered() { 9.0 } else { 8.0 };
-                    p.circle_filled(rect.center(), r, c);
-                    p.circle_stroke(rect.center(), r, Stroke::new(1.0, Color32::from_white_alpha(70)));
-                    if current {
-                        p.circle_stroke(rect.center(), 11.0, Stroke::new(2.0, Color32::WHITE));
-                    }
-                    if resp.on_hover_text(name).clicked() {
-                        self.set_markup_color(c);
-                    }
+                let can_undo = self.shown.as_ref().is_some_and(|s| !s.undo.is_empty());
+                if icon_button_sized(ui, Icon::Undo, "Undo the last markup (Ctrl+Z)", can_undo, false, BAR_ICON).clicked() {
+                    actions.push(Action::Undo);
                 }
-                let cfg = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-                let wheel = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(vec2(30.0, 30.0)).corner_radius(15.0)).config(cfg);
-                let (wr, _) = wheel.ui(ui, |ui| self.color_popup(ui));
-                paint_wheel(ui.painter(), wr.rect.center(), 9.0);
-                let custom = !PALETTE.iter().any(|(c, _)| *c == self.mprefs.color);
-                if custom {
-                    ui.painter().circle_stroke(wr.rect.center(), 12.0, Stroke::new(2.0, Color32::WHITE));
-                }
-                wr.on_hover_text("More colours (colour wheel and hex code)");
-                // Current colour chip.
-                let (cr, _) = ui.allocate_exact_size(vec2(26.0, 30.0), Sense::hover());
-                ui.painter().rect_filled(Rect::from_center_size(cr.center(), vec2(20.0, 20.0)), 5.0, self.mprefs.color);
-                ui.painter().rect_stroke(Rect::from_center_size(cr.center(), vec2(20.0, 20.0)), 5.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
-                if icon_button(ui, Icon::Reset, "Reset colour to green (for new markups; existing ones keep their colour)", self.mprefs.color != MARKUP_GREEN, false).clicked() {
-                    self.mprefs.color = MARKUP_GREEN;
-                    self.mprefs.hex = markup::hex(MARKUP_GREEN);
-                }
-                if tool == Tool::Eraser {
-                    separator(ui);
-                    if ui.add_enabled_ui(has_marks, |ui| pill_button(ui, Icon::Trash, "Erase all", false, false)).inner.on_hover_text("Remove every markup (Undo brings them back)").clicked() {
-                        self.erase_all();
-                    }
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if pill_button(ui, Icon::Check, "Done", false, true).on_hover_text("Close the markup bar (markups stay until you save or discard)").clicked() {
-                        actions.push(Action::ExitMarkup);
-                    }
-                    let can_undo = self.shown.as_ref().is_some_and(|s| !s.undo.is_empty());
-                    if icon_button(ui, Icon::Undo, "Undo the last markup (Ctrl+Z)", can_undo, false).clicked() {
-                        actions.push(Action::Undo);
-                    }
-                });
             });
         });
+        bar
+    }
+
+    fn markup_tools(&mut self, ui: &mut Ui, tool: Tool, selected_text: bool, has_marks: bool) {
+        for (t, icon) in TOOLS {
+            let tip = match t {
+                Tool::Select => "Select: click a markup to move, resize or rotate it",
+                Tool::Pen => "Pen: draw freehand",
+                Tool::Highlighter => "Highlighter: see-through marker",
+                Tool::Text => "Text: click where the text should go",
+                Tool::Line => "Line (hold Shift to snap)",
+                Tool::Arrow => "Arrow (hold Shift to snap)",
+                Tool::Box => "Box (hold Shift for a square)",
+                Tool::Ellipse => "Circle (hold Shift for a perfect circle)",
+                Tool::Eraser => "Eraser: click or drag over markups to remove them",
+            };
+            if icon_button_sized(ui, icon, tip, true, tool == t, BAR_ICON).clicked() {
+                self.set_tool(t);
+            }
+        }
+        separator(ui);
+
+        if tool != Tool::Text && tool != Tool::Select {
+            ui.label(egui::RichText::new("Size").size(12.5).color(theme::TEXT_DIM));
+            let mut v = self.tool_size(tool);
+            ui.spacing_mut().slider_width = 72.0;
+            let r = ui.add(egui::Slider::new(&mut v, size_range(tool)).show_value(false));
+            let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            let dot = (v * 0.5).clamp(1.0, 11.0);
+            let col = if tool == Tool::Eraser { theme::TEXT_DIM } else { self.mprefs.color };
+            ui.painter().circle_filled(rect.center(), dot, col);
+            if r.changed() {
+                match tool {
+                    Tool::Pen => self.mprefs.pen_size = v,
+                    Tool::Highlighter => self.mprefs.highlighter_size = v,
+                    Tool::Eraser => self.mprefs.eraser_size = v,
+                    _ => self.mprefs.shape_size = v,
+                }
+                self.resize_selected_stroke(v);
+            }
+        }
+        if tool == Tool::Text || selected_text {
+            let mut font = if self.mprefs.font.is_empty() { markup::default_font() } else { self.mprefs.font.clone() };
+            egui::ComboBox::from_id_salt("font").selected_text(egui::RichText::new(&font).size(12.5)).width(120.0).show_ui(ui, |ui| {
+                for f in markup::font_choices() {
+                    ui.selectable_value(&mut font, f.clone(), f.as_str());
+                }
+            });
+            let mut fs = self.mprefs.font_size;
+            let r = ui.add(egui::DragValue::new(&mut fs).range(8.0..=240.0).speed(0.5).suffix(" pt")).on_hover_text("Font size");
+            if font != self.mprefs.font || r.changed() {
+                self.mprefs.font = font.clone();
+                self.mprefs.font_size = fs;
+                self.restyle_selected_text(&font, fs);
+            }
+        }
+        separator(ui);
+
+        for (c, name) in PALETTE {
+            let (rect, resp) = ui.allocate_exact_size(vec2(20.0, 30.0), Sense::click());
+            let current = self.mprefs.color == c;
+            let p = ui.painter();
+            let r = if resp.hovered() { 9.0 } else { 8.0 };
+            p.circle_filled(rect.center(), r, c);
+            p.circle_stroke(rect.center(), r, Stroke::new(1.0, Color32::from_white_alpha(70)));
+            if current {
+                p.circle_stroke(rect.center(), 11.0, Stroke::new(2.0, Color32::WHITE));
+            }
+            if resp.on_hover_text(name).clicked() {
+                self.set_markup_color(c);
+            }
+        }
+        let cfg = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let wheel = egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(vec2(30.0, 30.0)).corner_radius(15.0)).config(cfg);
+        let (wr, _) = wheel.ui(ui, |ui| self.color_popup(ui));
+        paint_wheel(ui.painter(), wr.rect.center(), 9.0);
+        let custom = !PALETTE.iter().any(|(c, _)| *c == self.mprefs.color);
+        if custom {
+            ui.painter().circle_stroke(wr.rect.center(), 12.0, Stroke::new(2.0, Color32::WHITE));
+        }
+        wr.on_hover_text("More colours (colour wheel and hex code)");
+        let (cr, _) = ui.allocate_exact_size(vec2(24.0, 30.0), Sense::hover());
+        ui.painter().rect_filled(Rect::from_center_size(cr.center(), vec2(18.0, 18.0)), 5.0, self.mprefs.color);
+        ui.painter().rect_stroke(Rect::from_center_size(cr.center(), vec2(18.0, 18.0)), 5.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+        if icon_button_sized(ui, Icon::Reset, "Reset colour to green (for new markups; existing ones keep their colour)", self.mprefs.color != MARKUP_GREEN, false, BAR_ICON).clicked() {
+            self.mprefs.color = MARKUP_GREEN;
+            self.mprefs.hex = markup::hex(MARKUP_GREEN);
+        }
+        if tool == Tool::Eraser {
+            separator(ui);
+            if ui.add_enabled_ui(has_marks, |ui| pill_button(ui, Icon::Trash, "Erase all", false, false)).inner.on_hover_text("Remove every markup (Undo brings them back)").clicked() {
+                self.erase_all();
+            }
+        }
     }
 
     fn color_popup(&mut self, ui: &mut Ui) {
@@ -451,7 +488,7 @@ impl ImageViewer {
     // Pointer interaction
     // ------------------------------------------------------------------
 
-    pub(super) fn markup_interact(&mut self, ui: &mut Ui, resp: &egui::Response, img_rect: Rect, scale: f32) {
+    pub(super) fn markup_interact(&mut self, ui: &mut Ui, resp: &egui::Response, img_rect: Rect, scale: f32, bar: Rect) {
         let to_img = |p: Pos2| pos2((p.x - img_rect.min.x) / scale, (p.y - img_rect.min.y) / scale);
         let to_screen = |p: Pos2| img_rect.min + p.to_vec2() * scale;
         let shift = ui.input(|i| i.modifiers.shift);
@@ -474,7 +511,7 @@ impl ImageViewer {
         let topmost_hit = |marks: &Vec<Mark>, ip: Pos2| -> Option<usize> { (0..marks.len()).rev().find(|&i| marks[i].hit(ip, tol)) };
 
         // Cursor feedback.
-        if let Some(p) = resp.hover_pos() {
+        if let Some(p) = resp.hover_pos().filter(|p| !bar.contains(*p)) {
             let icon = if let Some((_, h)) = handle_at(marks, m.selected, p) {
                 match h {
                     Handle::Rotate => egui::CursorIcon::Alias,
@@ -506,7 +543,7 @@ impl ImageViewer {
 
         // ---- drag start
         if resp.drag_started_by(egui::PointerButton::Primary) {
-            if let Some(p) = resp.interact_pointer_pos() {
+            if let Some(p) = resp.interact_pointer_pos().filter(|p| !bar.contains(*p)) {
                 let ip = to_img(p);
                 if m.editing.is_some() {
                     // Finish typing first (handled after this block via commit).
@@ -653,7 +690,7 @@ impl ImageViewer {
         // ---- plain clicks
         let mut commit = false;
         if resp.clicked() {
-            if let Some(p) = resp.interact_pointer_pos() {
+            if let Some(p) = resp.interact_pointer_pos().filter(|p| !bar.contains(*p)) {
                 let ip = to_img(p);
                 if m.editing.is_some() {
                     commit = true;
@@ -706,7 +743,7 @@ impl ImageViewer {
         }
         // Double-click a text markup to type into it again.
         if resp.double_clicked() && m.editing.is_none() {
-            if let Some(p) = resp.interact_pointer_pos() {
+            if let Some(p) = resp.interact_pointer_pos().filter(|p| !bar.contains(*p)) {
                 let ip = to_img(p);
                 if let Some(i) = topmost_hit(marks, ip).filter(|&i| matches!(marks[i].shape, Shape::Text { .. })) {
                     shown.undo.push(UndoEntry::Marks(marks.clone()));

@@ -1,6 +1,6 @@
 [package]
 name = "imageviewer"
-version = "0.1.0"
+version = "0.1.1"
 description = "ImageViewer: a fast, simple picture viewer with editing, markup and slideshow"
 edition = "2024"
 
@@ -27,7 +27,7 @@ opt-level = 3
 lto = "thin"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi"] }
 
 # Linux .deb package (built by packaging/build-linux.sh with cargo-deb).
 [package.metadata.deb]

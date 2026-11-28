@@ -157,6 +157,8 @@ enum Outcome {
     SaveTo(std::path::PathBuf, Option<AfterSave>, bool),
     KeepBoth(std::path::PathBuf, Option<AfterSave>),
     PickFolder(String, Option<AfterSave>),
+    SaveYes,
+    DeleteYes(std::path::PathBuf),
 }
 
 impl ImageViewer {
@@ -175,6 +177,8 @@ impl ImageViewer {
             Dialog::Unsaved(_) => "unsaved",
             Dialog::SaveAs(_) => "saveas",
             Dialog::ConfirmOverwrite { .. } => "overwrite",
+            Dialog::ConfirmSave => "confirmsave",
+            Dialog::ConfirmDelete { .. } => "confirmdelete",
             Dialog::Details(_) => "details",
             Dialog::Prefs => "prefs",
             Dialog::About => "about",
@@ -286,6 +290,34 @@ impl ImageViewer {
                         None => {}
                     }
                 }
+                Dialog::ConfirmSave => {
+                    ui.set_max_width(400.0);
+                    rule_y = Some(header(ui, "Save the edited image?"));
+                    let copy = self.default_save_path().map(|p| loader::file_name(&p)).unwrap_or_else(|| "a new file".into());
+                    ui.add(egui::Label::new(dim(format!("A copy will be saved as \"{copy}\" in the same folder. The original is left as it is."))).wrap());
+                    match button_row(ui, &[Btn::primary(Icon::Check, "Yes")], &[Btn::plain("No")]) {
+                        Some(Pick::Left(_)) => outcome = Outcome::SaveYes,
+                        Some(Pick::Right(_)) => outcome = Outcome::Close,
+                        None => {}
+                    }
+                }
+                Dialog::ConfirmDelete { path } => {
+                    ui.set_max_width(400.0);
+                    rule_y = Some(header(ui, "Delete this picture?"));
+                    let name = loader::file_name(path);
+                    let edits = self.is_modified() && self.shown.as_ref().is_some_and(|s| s.path == *path);
+                    let text = if edits {
+                        format!("\"{name}\" will be removed from its folder, and the edits on screen will be lost. This can't be undone.")
+                    } else {
+                        format!("\"{name}\" will be removed from its folder. This can't be undone.")
+                    };
+                    ui.add(egui::Label::new(dim(text)).wrap());
+                    match button_row(ui, &[Btn::primary(Icon::Trash, "Yes")], &[Btn::plain("No")]) {
+                        Some(Pick::Left(_)) => outcome = Outcome::DeleteYes(path.clone()),
+                        Some(Pick::Right(_)) => outcome = Outcome::Close,
+                        None => {}
+                    }
+                }
                 Dialog::Details(d) => {
                     ui.set_max_width(560.0);
                     rule_y = Some(header(ui, "Image details"));
@@ -367,7 +399,9 @@ impl ImageViewer {
                             for (k, d) in [
                                 ("← / →, mouse wheel", "Previous / next picture"),
                                 ("Home / End", "First / last picture"),
-                                ("Ctrl + wheel, + / −", "Zoom in / out"),
+                                ("Ctrl + wheel, + / −", "Zoom the picture"),
+                                ("Ctrl+wheel over the filmstrip", "Resize the filmstrip"),
+                                ("Ctrl+↑ / ↓", "Resize grid or filmstrip thumbnails"),
                                 ("0 / 1, double-click", "Fit to window / actual size"),
                                 ("R / Shift+R, H", "Rotate right / left, flip"),
                                 ("C, Enter, Esc", "Crop, apply, cancel"),
@@ -375,7 +409,7 @@ impl ImageViewer {
                                 ("M", "Markup bar"),
                                 ("Enter / Delete (markup)", "Hide handles / remove selected markup"),
                                 ("Ctrl+Z", "Undo"),
-                                ("Ctrl+S / Ctrl+Shift+S", "Save a copy (-iv) / save as"),
+                                ("Ctrl+S / Ctrl+Shift+S", "Save a copy (asks first) / save as"),
                                 ("I", "Image details"),
                                 ("E, right-click", "Edit in your photo editor"),
                                 ("G / F", "Grid view / filmstrip view"),
@@ -429,6 +463,14 @@ impl ImageViewer {
                 keep = false;
                 let p = Self::keep_both_path(&target);
                 self.save_to(p, after, false);
+            }
+            Outcome::SaveYes => {
+                keep = false;
+                self.save_default(None);
+            }
+            Outcome::DeleteYes(path) => {
+                keep = false;
+                self.delete_file(path);
             }
             Outcome::PickFolder(name, after) => {
                 let mut d = rfd::FileDialog::new().set_title("Save picture as").set_file_name(&name);

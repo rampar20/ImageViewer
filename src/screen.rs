@@ -152,6 +152,34 @@ pub fn maintain(ctx: &Context, saved: &mut Option<Saved>) {
     }
 }
 
+/// Make the Windows title-bar buttons (minimize, maximize, close) light on the dark caption.
+/// Linux leaves this to the desktop: its frame already draws those icons in a light colour.
+pub fn style_caption(frame: &eframe::Frame) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::Win32(w) = handle.as_raw() else { return };
+        let hwnd = w.hwnd.get() as *mut core::ffi::c_void;
+        // COLORREF is 0x00BBGGRR. Caption matches the app panel; glyphs stay white.
+        let caption: u32 = 0x0026_1F_1C;
+        let text: u32 = 0x00FF_FFFF;
+        let border: u32 = 0x003B_31_2C;
+        let dark: i32 = 1;
+        unsafe {
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, &dark as *const i32 as *const _, 4);
+            DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR as u32, &caption as *const u32 as *const _, 4);
+            DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR as u32, &text as *const u32 as *const _, 4);
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR as u32, &border as *const u32 as *const _, 4);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = frame;
+    }
+}
+
 /// How far (in points) the taskbar reaches up from the bottom of the screen, so
 /// controls drawn at the bottom can stay clear of it. Zero when not filling the screen.
 pub fn bottom_inset(ctx: &Context, saved: &Option<Saved>) -> f32 {

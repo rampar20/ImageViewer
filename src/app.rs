@@ -306,6 +306,10 @@ enum Dialog {
     Unsaved(AfterSave),
     SaveAs(SaveAsState),
     ConfirmOverwrite { target: PathBuf, after: Option<AfterSave> },
+    /// Yes / no before writing the edited picture.
+    ConfirmSave,
+    /// Yes / no before deleting the file at `path`.
+    ConfirmDelete { path: PathBuf },
     Details(meta::Details),
     Prefs,
     About,
@@ -338,6 +342,7 @@ enum Action {
     Undo,
     Save,
     SaveAs,
+    Delete,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -921,6 +926,9 @@ impl ImageViewer {
     }
 
     fn start_crop(&mut self) {
+        if self.markup.is_some() {
+            self.exit_markup();
+        }
         let Some(shown) = &self.shown else { return };
         if self.current_path() != Some(shown.path.as_path()) {
             return;
@@ -1012,6 +1020,44 @@ impl ImageViewer {
         let stem = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ext = target.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or("png".into());
         (2..10_000).map(|n| dir.join(format!("{stem}-{n}.{ext}"))).find(|p| !p.exists()).unwrap_or_else(|| target.to_path_buf())
+    }
+
+    /// Remove the picture from disk and from the list. The next picture is shown.
+    fn delete_file(&mut self, path: PathBuf) {
+        if let Err(e) = std::fs::remove_file(&path) {
+            self.toast(format!("Couldn't delete: {e}"), true);
+            return;
+        }
+        let name = loader::file_name(&path);
+        let idx = self.by_path.get(&path).copied();
+        self.cache.remove(&path);
+        self.inflight.remove(&path);
+        if self.pending_show.as_ref().is_some_and(|(p, _, _)| p == &path) {
+            self.pending_show = None;
+        }
+        if self.shown.as_ref().is_some_and(|s| s.path == path) {
+            self.shown = None;
+        }
+        if self.error.as_ref().is_some_and(|(p, _)| p == &path) {
+            self.error = None;
+        }
+        self.markup = None;
+        self.crop = None;
+        if let Some(i) = idx {
+            if self.entries.get(i).is_some_and(|e| e.path == path) {
+                self.entries.remove(i);
+            }
+        } else if let Some(i) = self.entries.iter().position(|e| e.path == path) {
+            self.entries.remove(i);
+        }
+        self.by_path = self.entries.iter().enumerate().map(|(i, e)| (e.path.clone(), i)).collect();
+        self.toast(format!("Deleted {name}"), false);
+        if self.entries.is_empty() {
+            self.index = 0;
+            return;
+        }
+        let next = idx.unwrap_or(self.index).min(self.entries.len() - 1);
+        self.select(next);
     }
 
     fn save_default(&mut self, after: Option<AfterSave>) {
@@ -1265,12 +1311,17 @@ impl ImageViewer {
             Action::Undo => self.undo(),
             Action::Save => {
                 if self.is_modified() {
-                    self.save_default(None);
+                    self.dialog = Some(Dialog::ConfirmSave);
                 } else {
                     self.toast("There are no edits to save yet.", false);
                 }
             }
             Action::SaveAs => self.open_save_as(None),
+            Action::Delete => {
+                if let Some(path) = self.current_path().map(|p| p.to_path_buf()) {
+                    self.dialog = Some(Dialog::ConfirmDelete { path });
+                }
+            }
             Action::ZoomIn => self.zoom_by(1.25),
             Action::ZoomOut => self.zoom_by(1.0 / 1.25),
             Action::ZoomFit => {
@@ -1372,6 +1423,7 @@ impl ImageViewer {
         let fullscreen = self.fullscreen;
         let mut delete_selected = false;
         let mut deselect = false;
+        let mut thumb_steps = 0.0f32;
         ctx.input_mut(|i| {
             let cmd = egui::Modifiers::COMMAND;
             let shift_cmd = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
@@ -1467,6 +1519,14 @@ impl ImageViewer {
             if key(none, Key::E) {
                 actions.push(Action::EditInPreferred);
             }
+            if !cropping && !marking && (grid || view == ViewMode::Filmstrip) {
+                if key(cmd, Key::ArrowUp) {
+                    thumb_steps += 1.0;
+                }
+                if key(cmd, Key::ArrowDown) {
+                    thumb_steps -= 1.0;
+                }
+            }
             if key(none, Key::G) {
                 actions.push(Action::SetView(if grid { last_view } else { ViewMode::Grid }));
             }
@@ -1525,11 +1585,37 @@ impl ImageViewer {
         if delete_selected {
             self.delete_selected_mark();
         }
+        if thumb_steps != 0.0 {
+            self.nudge_thumb_size(thumb_steps);
+        }
     }
 
-    /// The mouse wheel moves between pictures (Ctrl + wheel zooms instead).
+    /// Grow or shrink the grid tiles or the filmstrip. `steps` > 0 makes them larger.
+    fn nudge_thumb_size(&mut self, steps: f32) {
+        match self.view {
+            ViewMode::Grid => {
+                self.settings.grid_size = (self.settings.grid_size + steps * 18.0).clamp(96.0, 320.0);
+            }
+            ViewMode::Filmstrip => {
+                self.settings.strip_scale = (self.settings.strip_scale + steps * 0.1).clamp(1.0, 2.0);
+            }
+            ViewMode::Single => {}
+        }
+    }
+
+    /// The mouse wheel moves between pictures. Ctrl + wheel zooms the picture,
+    /// except over the filmstrip (that resizes the strip) and in the grid (that resizes tiles).
     fn handle_wheel(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        if self.view == ViewMode::Grid || self.crop.is_some() || self.markup.is_some() || self.dialog.is_some() || ctx.any_popup_open() {
+        if self.crop.is_some() || self.markup.is_some() || self.dialog.is_some() || ctx.any_popup_open() {
+            return;
+        }
+        if self.view == ViewMode::Grid {
+            let lines = ctrl_wheel_lines(ctx);
+            if lines != 0.0 {
+                self.nudge_thumb_size(lines);
+            }
+        }
+        if self.view == ViewMode::Grid {
             return;
         }
         if !self.pointer_over_viewer {
@@ -1647,6 +1733,15 @@ impl ImageViewer {
                 self.edit(|i| i.rotate90());
                 self.open_save_as(None);
             }
+            "confirm-save" => {
+                self.edit(|i| i.rotate90());
+                self.dialog = Some(Dialog::ConfirmSave);
+            }
+            "confirm-delete" => {
+                if let Some(path) = self.current_path().map(|p| p.to_path_buf()) {
+                    self.dialog = Some(Dialog::ConfirmDelete { path });
+                }
+            }
             _ => {}
         }
         let _ = ctx;
@@ -1681,11 +1776,21 @@ impl ImageViewer {
 
 /// Wheel movement this frame in "notches" (positive = up / left), ignoring Ctrl + wheel.
 fn wheel_lines(ctx: &egui::Context) -> f32 {
+    wheel_lines_filtered(ctx, false)
+}
+
+/// Ctrl + wheel in "notches" (positive = up / left). Used to resize the grid and filmstrip.
+fn ctrl_wheel_lines(ctx: &egui::Context) -> f32 {
+    wheel_lines_filtered(ctx, true)
+}
+
+fn wheel_lines_filtered(ctx: &egui::Context, ctrl: bool) -> f32 {
     let mut delta = 0.0f32;
     ctx.input(|i| {
         for ev in &i.events {
             if let egui::Event::MouseWheel { unit, delta: d, modifiers, .. } = ev {
-                if modifiers.command || modifiers.ctrl {
+                let held = modifiers.command || modifiers.ctrl;
+                if held != ctrl {
                     continue;
                 }
                 let v = if d.y.abs() >= d.x.abs() { d.y } else { d.x };
@@ -1709,6 +1814,7 @@ impl eframe::App for ImageViewer {
             self.monitor = crate::screen::monitor(frame);
         }
         crate::screen::maintain(&ctx, &mut self.screen_saved);
+        crate::screen::style_caption(frame);
         self.poll_loader(&ctx);
         let now = ctx.input(|i| i.time);
         self.check_external_changes(now);

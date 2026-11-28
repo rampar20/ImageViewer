@@ -164,9 +164,6 @@ impl ImageViewer {
         if !self.fullscreen {
             self.top_bar(ui, actions);
         }
-        if self.markup.is_some() {
-            self.markup_bar(ui, actions);
-        }
         if !self.fullscreen {
             self.status_bar(ui, actions);
         }
@@ -193,7 +190,7 @@ impl ImageViewer {
             ui.painter().hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0, theme::BORDER));
 
             const LEFT_W: f32 = 232.0;
-            const RIGHT_W: f32 = 600.0;
+            const RIGHT_W: f32 = 640.0;
             let left = Rect::from_min_max(full.min, pos2(full.min.x + LEFT_W, full.max.y));
             ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(Align::Center)), |ui| {
                 let (mrect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
@@ -246,6 +243,9 @@ impl ImageViewer {
                     actions.push(Action::StartSlideshow);
                 }
                 separator(ui);
+                if icon_button(ui, Icon::Trash, "Delete this picture", has, false).clicked() {
+                    actions.push(Action::Delete);
+                }
                 let save_tip = if modified { "Save a copy (name-iv) — Ctrl+S" } else { "Save (no edits yet)" };
                 if icon_button(ui, Icon::Save, save_tip, modified, false).clicked() {
                     actions.push(Action::Save);
@@ -307,6 +307,9 @@ impl ImageViewer {
         }
         if ui.add_enabled(has, egui::Button::new("Save as…")).clicked() {
             actions.push(Action::SaveAs);
+        }
+        if ui.add_enabled(has, egui::Button::new("Delete picture…")).clicked() {
+            actions.push(Action::Delete);
         }
         ui.separator();
         ui.add_enabled_ui(has, |ui| {
@@ -402,6 +405,9 @@ impl ImageViewer {
         if ui.button("Save as…").clicked() {
             actions.push(Action::SaveAs);
         }
+        if ui.button("Delete picture…").clicked() {
+            actions.push(Action::Delete);
+        }
         ui.separator();
         if ui.button("Play slideshow from here").clicked() {
             actions.push(Action::StartSlideshow);
@@ -471,13 +477,14 @@ impl ImageViewer {
                     match self.view {
                         ViewMode::Grid => {
                             ui.spacing_mut().slider_width = 110.0;
-                            ui.add(egui::Slider::new(&mut self.settings.grid_size, 96.0..=320.0).show_value(false)).on_hover_text("Thumbnail size");
+                            ui.add(egui::Slider::new(&mut self.settings.grid_size, 96.0..=320.0).show_value(false))
+                                .on_hover_text("Thumbnail size (Ctrl+wheel, or Ctrl+↑ / Ctrl+↓)");
                             ui.label(dim("Size".into()));
                         }
                         ViewMode::Filmstrip => {
                             ui.spacing_mut().slider_width = 110.0;
                             ui.add(egui::Slider::new(&mut self.settings.strip_scale, 1.0..=2.0).show_value(false))
-                                .on_hover_text("Filmstrip thumbnail size (or drag the strip's top edge)");
+                                .on_hover_text("Filmstrip size (drag the top edge, Ctrl+wheel over the strip, or Ctrl+↑ / Ctrl+↓)");
                             ui.label(dim("Size".into()));
                         }
                         ViewMode::Single => {}
@@ -550,7 +557,7 @@ impl ImageViewer {
     }
 
     /// Thumbnails under the picture. Scroll with the wheel, the end arrows, or by dragging
-    /// the thumbnails sideways; drag the top edge (or use the slider) to resize.
+    /// the thumbnails sideways. Resize with the top edge, the slider, Ctrl+wheel, or Ctrl+↑ / ↓.
     fn filmstrip(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let height = FILMSTRIP_BASE * self.settings.strip_scale.clamp(1.0, 2.0);
         let frame = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(6, 8));
@@ -584,12 +591,17 @@ impl ImageViewer {
             // scrolls past the right edge, so the scroll range is just the strip's overflow.
             let max_off = (total - view_w).max(0.0);
 
-            // Mouse wheel over the strip scrolls it (one notch ≈ one thumbnail).
+            // Wheel over the strip scrolls it. Ctrl + wheel resizes it; anywhere else
+            // Ctrl + wheel still zooms the picture.
             if self.slideshow.is_none() && ui.rect_contains_pointer(outer) && self.dialog.is_none() {
                 let lines = super::wheel_lines(ui.ctx());
                 if lines != 0.0 {
                     let base = self.strip_target.unwrap_or(self.strip_offset);
                     self.strip_target = Some((base - lines * (cell.x + gap)).clamp(0.0, max_off));
+                }
+                let resize = super::ctrl_wheel_lines(ui.ctx());
+                if resize != 0.0 {
+                    self.settings.strip_scale = (self.settings.strip_scale + resize * 0.1).clamp(1.0, 2.0);
                 }
             }
             // Arrow buttons at both ends.
@@ -757,7 +769,11 @@ impl ImageViewer {
                 self.welcome(ui, actions);
                 return;
             }
-            let view_area = if self.crop.is_some() { area.shrink2(vec2(40.0, 76.0)).translate(vec2(0.0, -24.0)) } else { area.shrink(12.0) };
+            let view_area = if self.crop.is_some() || self.markup.is_some() {
+                area.shrink2(vec2(40.0, 76.0)).translate(vec2(0.0, -24.0))
+            } else {
+                area.shrink(12.0)
+            };
             let resp = ui.interact(area, Id::unique("viewer"), Sense::click_and_drag());
             let painter = ui.painter_at(area);
 
@@ -774,7 +790,8 @@ impl ImageViewer {
                 self.last_fit = fit;
                 let mut scale = self.zoom.unwrap_or(fit);
 
-                // Ctrl + wheel / pinch zooms around the pointer.
+                // Ctrl + wheel / pinch zooms around the pointer, including while the
+                // filmstrip is open. Over the strip itself, Ctrl + wheel resizes the strip.
                 if self.crop.is_none() && resp.hovered() {
                     let zd = ui.input(|i| i.zoom_delta());
                     if (zd - 1.0).abs() > 1e-4 {
@@ -816,7 +833,8 @@ impl ImageViewer {
                 if self.crop.is_some() {
                     self.crop_overlay(ui, &resp, img_rect, scale, img_size, actions);
                 } else if self.markup.is_some() {
-                    self.markup_interact(ui, &resp, img_rect, scale);
+                    let bar = self.markup_bar(ui, area, actions);
+                    self.markup_interact(ui, &resp, img_rect, scale, bar);
                 } else if resp.double_clicked() {
                     actions.push(if self.zoom.is_none() { Action::ZoomActual } else { Action::ZoomFit });
                 }
