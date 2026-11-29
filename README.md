@@ -4,10 +4,19 @@
 
 A fast, modern picture viewer for Windows and Linux, written in Rust with egui.
 
+Single Image View (Default)
 <img width="1920" height="1032" alt="1  single" src="https://github.com/user-attachments/assets/2be78246-bc7a-46df-9944-df521eadf301" />
+
+Filmstrip View
 <img width="1920" height="1032" alt="2  filmstrip" src="https://github.com/user-attachments/assets/bff62d92-6e5d-4a50-9c78-9bb21bf5eaed" />
+
+Grid View
 <img width="1920" height="1032" alt="3  grid" src="https://github.com/user-attachments/assets/4f6a5a9e-1bee-42f4-97a2-112191d6f4ba" />
+
+Crop Tool
 <img width="1920" height="1032" alt="4  crop-tool" src="https://github.com/user-attachments/assets/b4e649f8-d3cd-4de3-a05d-c455b28c94e4" />
+
+Markup Tool
 <img width="1920" height="1032" alt="5  markup" src="https://github.com/user-attachments/assets/b36e2c9f-bf42-4aec-85c4-19d33326741f" />
 
 ## Features
